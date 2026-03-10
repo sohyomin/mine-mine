@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Modern Minesweeper</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --bg-cell: #e2e8f0;
+            --bg-revealed: #ffffff;
+            --border-cell: #cbd5e1;
+        }
+
+        .cell {
+            width: 32px;
+            height: 32px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            user-select: none;
+            transition: all 0.1s ease;
+            font-weight: 800;
+            font-size: 1.1rem;
+        }
+
+        .cell.unrevealed {
+            background-color: var(--bg-cell);
+            border: 2px outset #f8fafc;
+        }
+
+        .cell.unrevealed:hover {
+            background-color: #cbd5e1;
+        }
+
+        .cell.revealed {
+            background-color: var(--bg-revealed);
+            border: 1px solid var(--border-cell);
+            cursor: default;
+        }
+
+        .mine-count-1 { color: #2563eb; }
+        .mine-count-2 { color: #16a34a; }
+        .mine-count-3 { color: #dc2626; }
+        .mine-count-4 { color: #7c3aed; }
+        .mine-count-5 { color: #991b1b; }
+        .mine-count-6 { color: #0891b2; }
+        .mine-count-7 { color: #1e293b; }
+        .mine-count-8 { color: #475569; }
+
+        .game-container {
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+        }
+
+        #board {
+            display: grid;
+            border: 4px solid #94a3b8;
+            background-color: #94a3b8;
+            gap: 1px;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen flex flex-col items-center justify-center p-4">
+
+    <div class="game-container bg-white p-6 rounded-xl border border-slate-200">
+        <h1 class="text-3xl font-black text-center mb-6 text-slate-800 tracking-tight">💣 MINESWEEPER</h1>
+        
+        <!-- Game Controls -->
+        <div class="flex justify-between items-center mb-4 px-2">
+            <div class="flex flex-col items-center bg-slate-800 text-red-500 font-mono text-2xl px-3 py-1 rounded border-2 border-slate-600">
+                <span class="text-[10px] text-slate-400 uppercase leading-none mb-1">Mines</span>
+                <span id="mine-display">000</span>
+            </div>
+
+            <button id="reset-btn" class="text-4xl hover:scale-110 transition-transform active:scale-95">😊</button>
+
+            <div class="flex flex-col items-center bg-slate-800 text-red-500 font-mono text-2xl px-3 py-1 rounded border-2 border-slate-600">
+                <span class="text-[10px] text-slate-400 uppercase leading-none mb-1">Time</span>
+                <span id="timer-display">000</span>
+            </div>
+        </div>
+
+        <!-- Difficulty Selection -->
+        <div class="flex gap-2 mb-6 justify-center">
+            <button onclick="setDifficulty('easy')" class="px-3 py-1 text-xs font-bold bg-slate-200 hover:bg-blue-500 hover:text-white rounded-full transition-colors transition-colors">EASY</button>
+            <button onclick="setDifficulty('medium')" class="px-3 py-1 text-xs font-bold bg-slate-200 hover:bg-blue-500 hover:text-white rounded-full transition-colors">MEDIUM</button>
+            <button onclick="setDifficulty('hard')" class="px-3 py-1 text-xs font-bold bg-slate-200 hover:bg-blue-500 hover:text-white rounded-full transition-colors">HARD</button>
+        </div>
+
+        <!-- The Board -->
+        <div id="board" class="mx-auto"></div>
+
+        <div class="mt-6 text-center text-slate-500 text-sm">
+            <p>좌클릭: 타일 열기 | 우클릭: 깃발 꽂기</p>
+        </div>
+    </div>
+
+    <!-- Modal for Game Over -->
+    <div id="modal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+        <div class="bg-white p-8 rounded-2xl shadow-2xl text-center max-w-xs w-full">
+            <h2 id="modal-title" class="text-4xl mb-4 font-black">GAME OVER</h2>
+            <p id="modal-message" class="text-slate-600 mb-6 font-medium">지뢰를 밟았습니다!</p>
+            <button onclick="closeModal()" class="w-full py-3 bg-blue-600 text-white rounded-xl font-bold hover:bg-blue-700 transition-colors">다시 시도</button>
+        </div>
+    </div>
+
+    <script>
+        const CONFIG = {
+            easy: { rows: 9, cols: 9, mines: 10 },
+            medium: { rows: 16, cols: 16, mines: 40 },
+            hard: { rows: 16, cols: 30, mines: 99 }
+        };
+
+        let currentDiff = 'easy';
+        let grid = [];
+        let minePositions = new Set();
+        let revealedCount = 0;
+        let flagsCount = 0;
+        let gameOver = false;
+        let timer = 0;
+        let timerInterval = null;
+        let firstClick = true;
+
+        const boardElement = document.getElementById('board');
+        const mineDisplay = document.getElementById('mine-display');
+        const timerDisplay = document.getElementById('timer-display');
+        const resetBtn = document.getElementById('reset-btn');
+        const modal = document.getElementById('modal');
+
+        function setDifficulty(diff) {
+            currentDiff = diff;
+            initGame();
+        }
+
+        function initGame() {
+            const { rows, cols, mines } = CONFIG[currentDiff];
+            boardElement.style.gridTemplateColumns = `repeat(${cols}, 32px)`;
+            boardElement.innerHTML = '';
+            
+            grid = [];
+            minePositions.clear();
+            revealedCount = 0;
+            flagsCount = 0;
+            gameOver = false;
+            firstClick = true;
+            resetTimer();
+            
+            updateMineDisplay();
+            resetBtn.innerText = '😊';
+
+            for (let r = 0; r < rows; r++) {
+                grid[r] = [];
+                for (let c = 0; c < cols; c++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('cell', 'unrevealed');
+                    cell.dataset.r = r;
+                    cell.dataset.c = c;
+                    
+                    cell.addEventListener('click', () => handleLeftClick(r, c));
+                    cell.addEventListener('contextmenu', (e) => {
+                        e.preventDefault();
+                        handleRightClick(r, c);
+                    });
+
+                    boardElement.appendChild(cell);
+                    grid[r][c] = {
+                        isMine: false,
+                        revealed: false,
+                        flagged: false,
+                        neighborMines: 0,
+                        element: cell
+                    };
+                }
+            }
+        }
+
+        function placeMines(excludeR, excludeC) {
+            const { rows, cols, mines } = CONFIG[currentDiff];
+            let placed = 0;
+            while (placed < mines) {
+                const r = Math.floor(Math.random() * rows);
+                const c = Math.floor(Math.random() * cols);
+                const key = `${r},${c}`;
+                
+                // Don't place mine on first click or its neighbors
+                if (!minePositions.has(key) && (Math.abs(r - excludeR) > 1 || Math.abs(c - excludeC) > 1)) {
+                    minePositions.add(key);
+                    grid[r][c].isMine = true;
+                    placed++;
+                }
+            }
+
+            // Calculate neighbors
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    if (!grid[r][c].isMine) {
+                        grid[r][c].neighborMines = countNeighborMines(r, c);
+                    }
+                }
+            }
+        }
+
+        function countNeighborMines(r, c) {
+            const { rows, cols } = CONFIG[currentDiff];
+            let count = 0;
+            for (let dr = -1; dr <= 1; dr++) {
+                for (let dc = -1; dc <= 1; dc++) {
+                    const nr = r + dr, nc = c + dc;
+                    if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && grid[nr][nc].isMine) {
+                        count++;
+                    }
+                }
+            }
+            return count;
+        }
+
+        function handleLeftClick(r, c) {
+            if (gameOver || grid[r][c].revealed || grid[r][c].flagged) return;
+
+            if (firstClick) {
+                startTimer();
+                placeMines(r, c);
+                firstClick = false;
+            }
+
+            if (grid[r][c].isMine) {
+                endGame(false);
+                return;
+            }
+
+            revealCell(r, c);
+            checkWin();
+        }
+
+        function handleRightClick(r, c) {
+            if (gameOver || grid[r][c].revealed) return;
+
+            const cell = grid[r][c];
+            cell.flagged = !cell.flagged;
+            cell.element.innerText = cell.flagged ? '🚩' : '';
+            flagsCount += cell.flagged ? 1 : -1;
+            updateMineDisplay();
+        }
+
+        function revealCell(r, c) {
+            const { rows, cols } = CONFIG[currentDiff];
+            if (r < 0 || r >= rows || c < 0 || c >= cols || grid[r][c].revealed || grid[r][c].flagged) return;
+
+            const cell = grid[r][c];
+            cell.revealed = true;
+            cell.element.classList.remove('unrevealed');
+            cell.element.classList.add('revealed');
+            revealedCount++;
+
+            if (cell.neighborMines > 0) {
+                cell.element.innerText = cell.neighborMines;
+                cell.element.classList.add(`mine-count-${cell.neighborMines}`);
+            } else {
+                // Auto reveal empty neighbors
+                for (let dr = -1; dr <= 1; dr++) {
+                    for (let dc = -1; dc <= 1; dc++) {
+                        revealCell(r + dr, c + dc);
+                    }
+                }
+            }
+        }
+
+        function updateMineDisplay() {
+            const { mines } = CONFIG[currentDiff];
+            const remaining = mines - flagsCount;
+            mineDisplay.innerText = String(Math.max(0, remaining)).padStart(3, '0');
+        }
+
+        function startTimer() {
+            if (timerInterval) clearInterval(timerInterval);
+            timer = 0;
+            timerInterval = setInterval(() => {
+                timer = Math.min(timer + 1, 999);
+                timerDisplay.innerText = String(timer).padStart(3, '0');
+            }, 1000);
+        }
+
+        function resetTimer() {
+            clearInterval(timerInterval);
+            timerInterval = null;
+            timer = 0;
+            timerDisplay.innerText = '000';
+        }
+
+        function checkWin() {
+            const { rows, cols, mines } = CONFIG[currentDiff];
+            if (revealedCount === (rows * cols) - mines) {
+                endGame(true);
+            }
+        }
+
+        function endGame(won) {
+            gameOver = true;
+            clearInterval(timerInterval);
+            resetBtn.innerText = won ? '😎' : '😵';
+
+            // Reveal all mines
+            minePositions.forEach(pos => {
+                const [r, c] = pos.split(',').map(Number);
+                const cell = grid[r][c];
+                if (!cell.flagged) {
+                    cell.element.classList.add('bg-red-200');
+                    cell.element.innerText = '💣';
+                }
+            });
+
+            // Show Modal
+            setTimeout(() => {
+                document.getElementById('modal-title').innerText = won ? 'YOU WIN!' : 'GAME OVER';
+                document.getElementById('modal-title').className = `text-4xl mb-4 font-black ${won ? 'text-green-600' : 'text-red-600'}`;
+                document.getElementById('modal-message').innerText = won ? `${timer}초 만에 지뢰를 모두 찾았습니다!` : '지뢰를 밟았습니다!';
+                modal.classList.remove('hidden');
+            }, 500);
+        }
+
+        function closeModal() {
+            modal.classList.add('hidden');
+            initGame();
+        }
+
+        resetBtn.addEventListener('click', initGame);
+
+        // Initial launch
+        initGame();
+    </script>
+</body>
+</html>
