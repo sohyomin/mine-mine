@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ace Card Master - Minesweeper</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --bg-cell: #f1f5f9;
+            --bg-revealed: #ffffff;
+            --border-cell: #cbd5e1;
+            --danger-red: #dc2626;
+        }
+
+        body {
+            perspective: 1500px;
+            overflow: hidden;
+            transition: background-color 1s ease;
+        }
+
+        .cell {
+            width: 30px;
+            height: 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            user-select: none;
+            transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+            font-weight: 900;
+            font-size: 1rem;
+            z-index: 2;
+        }
+
+        .cell.unrevealed {
+            background-color: var(--bg-cell);
+            border: 2px outset #ffffff;
+        }
+
+        .cell.revealed {
+            background-color: var(--bg-revealed);
+            border: 1px solid var(--border-cell);
+            cursor: default;
+        }
+
+        .cell.inactive {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        /* --- 카드 변신 연출 --- */
+        #board-container {
+            transition: transform 1.2s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+            transform-style: preserve-3d;
+            position: relative;
+        }
+
+        .ace-transition #board-container {
+            transform: rotateY(360deg);
+        }
+
+        .card-view #board {
+            background-color: white !important;
+            border-radius: 15px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.3);
+            padding: 50px;
+            border: 1px solid #ddd;
+        }
+
+        .card-view .cell {
+            border: none !important;
+            color: transparent !important;
+            background-color: transparent !important;
+        }
+
+        #card-symbol, #card-corner {
+            position: absolute;
+            pointer-events: none;
+            z-index: 10;
+            opacity: 0;
+            transition: opacity 0.8s ease;
+        }
+        #card-symbol { top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 12rem; }
+        #card-corner { top: 20px; left: 20px; font-size: 2.5rem; font-weight: bold; }
+        .card-view #card-symbol, .card-view #card-corner { opacity: 1; }
+
+        /* --- 앞에서 뒤로 찌르는 칼 연출 --- */
+        .sword-icon {
+            position: absolute;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%) scale(5) translateZ(500px);
+            font-size: 8rem;
+            opacity: 0;
+            z-index: 100;
+            pointer-events: none;
+            filter: drop-shadow(0 0 20px rgba(0,0,0,0.5));
+        }
+
+        .game-lost .sword-icon {
+            animation: sword-stab 0.5s cubic-bezier(0.6, -0.28, 0.735, 0.045) forwards;
+        }
+
+        @keyframes sword-stab {
+            0% { opacity: 0; transform: translate(-50%, -50%) scale(5) translateZ(800px) rotate(45deg); }
+            50% { opacity: 1; }
+            100% { opacity: 1; transform: translate(-50%, -50%) scale(1) translateZ(0) rotate(45deg); }
+        }
+
+        /* --- 모양 내부에서 피가 흐르는 연출 --- */
+        .blood-container {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 50;
+            opacity: 0;
+            overflow: hidden;
+        }
+
+        /* 클립 경로처럼 현재 모양 영역만 보여줌 */
+        .blood-mask {
+            width: 100%; height: 100%;
+            background: #dc2626;
+            transform: translateY(-100%);
+            transition: transform 3s ease-in;
+        }
+
+        .game-lost .blood-container { opacity: 1; }
+        .game-lost .blood-mask { transform: translateY(0); }
+
+        /* 보드 흔들림 */
+        .game-lost #main-ui {
+            animation: shake 0.5s linear 0.4s;
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translate(0,0); }
+            10%, 30%, 50%, 70%, 90% { transform: translate(-5px, 5px); }
+            20%, 40%, 60%, 80% { transform: translate(5px, -5px); }
+        }
+
+        .count-1 { color: #2563eb; }
+        .count-2 { color: #16a34a; }
+        .count-3 { color: #dc2626; }
+        .count-4 { color: #7c3aed; }
+
+        #board { display: grid; gap: 1px; padding: 10px; position: relative; }
+
+        .timer-bar { width: 100%; height: 6px; background: #e2e8f0; border-radius: 3px; overflow: hidden; margin-top: 10px; }
+        #penalty-fill { width: 100%; height: 100%; background: #22c55e; transition: width 0.1s linear; }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen flex flex-col items-center justify-center p-4">
+
+    <div id="main-ui" class="bg-white p-8 rounded-[2.5rem] shadow-2xl border-4 border-slate-200 transition-all duration-700 z-10">
+        <div class="flex justify-between items-center mb-6">
+            <div>
+                <h1 id="stage-title" class="text-3xl font-black text-slate-800 tracking-tighter">DIAMOND STAGE</h1>
+                <div class="flex gap-2 mt-1">
+                    <span id="step-1" class="w-3 h-3 rounded-full bg-blue-500"></span>
+                    <span id="step-2" class="w-3 h-3 rounded-full bg-slate-200"></span>
+                    <span id="step-3" class="w-3 h-3 rounded-full bg-slate-200"></span>
+                    <span id="step-4" class="w-3 h-3 rounded-full bg-slate-200"></span>
+                </div>
+            </div>
+            <div class="text-right">
+                <p class="text-xs font-bold text-red-500 mb-1 uppercase">Penalty Timer</p>
+                <div class="timer-bar w-32"><div id="penalty-fill"></div></div>
+            </div>
+        </div>
+
+        <div class="flex justify-between items-center mb-6 px-2 font-mono">
+            <div class="bg-slate-900 text-blue-400 px-4 py-2 rounded-lg border-2 border-slate-700">
+                <span class="text-[10px] block text-slate-500">MINES</span>
+                <span id="mine-count">000</span>
+            </div>
+            <button id="reset-btn" class="text-5xl hover:scale-110 transition-transform active:scale-95">💎</button>
+            <div class="bg-slate-900 text-blue-400 px-4 py-2 rounded-lg border-2 border-slate-700">
+                <span class="text-[10px] block text-slate-500">TIME</span>
+                <span id="timer-display">000</span>
+            </div>
+        </div>
+
+        <div id="board-container">
+            <div id="card-symbol"></div>
+            <div id="card-corner"></div>
+            <!-- 피 효과 컨테이너 -->
+            <div id="blood-wrap" class="blood-container">
+                <div class="blood-mask"></div>
+            </div>
+            <div id="sword" class="sword-icon">🗡️</div>
+            <div id="board" class="mx-auto"></div>
+        </div>
+    </div>
+
+    <!-- 결과 모달 -->
+    <div id="modal" class="hidden fixed inset-0 flex items-end justify-center z-[200] p-10 pointer-events-none">
+        <div class="bg-white p-8 rounded-3xl shadow-2xl text-center max-w-sm w-full border-t-8 border-blue-500 pointer-events-auto transform translate-y-0">
+            <h2 id="modal-title" class="text-4xl font-black mb-2">STAGE CLEAR</h2>
+            <p id="modal-msg" class="text-slate-600 mb-6 font-bold"></p>
+            <button id="modal-btn" onclick="nextAction()" class="w-full py-4 bg-blue-600 text-white rounded-2xl font-black text-xl hover:bg-blue-700 shadow-lg transition-colors">다음 단계로</button>
+        </div>
+    </div>
+
+    <script>
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        function playSfx(f, t='sine', d=0.1) {
+            try {
+                const o = audioCtx.createOscillator(); o.type = t;
+                const g = audioCtx.createGain(); o.connect(g); g.connect(audioCtx.destination);
+                o.frequency.setValueAtTime(f, audioCtx.currentTime);
+                g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + d);
+                o.start(); o.stop(audioCtx.currentTime + d);
+            } catch(e) {}
+        }
+
+        const ROWS = 17, COLS = 17;
+        let stage = 1; 
+        let grid = [], mines = new Set(), revealed = 0, activeCount = 0;
+        let gameOver = false, firstClick = true, timer = 0, timerInt = null;
+        let penaltyTime = 5000;
+        let penaltyInt = null;
+
+        const stageConfig = {
+            1: { name: 'DIAMOND', symbol: '♦', color: 'text-red-600', bg: 'bg-red-50', icon: '💎' },
+            2: { name: 'CLOVER', symbol: '♣', color: 'text-slate-900', bg: 'bg-emerald-50', icon: '🍀' },
+            3: { name: 'HEART', symbol: '♥', color: 'text-red-600', bg: 'bg-rose-50', icon: '❤️' },
+            4: { name: 'SPADE', symbol: '♠', color: 'text-slate-900', bg: 'bg-slate-200', icon: '♠️' }
+        };
+
+        function isDiamond(r, c) { return Math.abs(r-8) + Math.abs(c-8) <= 8; }
+        function isClover(r, c) {
+            const x = (c-8)/7, y = (r-8)/7;
+            if (c===8 && r>=8 && r<=16) return true;
+            for (let [cx, cy] of [[0.4, 0.4], [0.4, -0.4], [-0.4, 0.4], [-0.4, -0.4]]) {
+                if (Math.sqrt((x-cx)**2 + (y-cy)**2) < 0.5) return true;
+            }
+            return false;
+        }
+        function isHeart(r, c) {
+            const x = (c-8)/7, y = -(r-8)/7;
+            return (x**2 + (y - Math.sqrt(Math.abs(x)))**2) <= 0.6;
+        }
+        function isSpade(r, c) {
+            const x = (c-8)/7, y = -(r-8)/7 + 0.2;
+            if (c===8 && r>=12 && r<=16) return true;
+            return (x**2 + (y + 0.3 * Math.sqrt(Math.abs(x)))**2) <= 0.5;
+        }
+
+        function checkActive(r, c) {
+            if (stage === 1) return isDiamond(r, c);
+            if (stage === 2) return isClover(r, c);
+            if (stage === 3) return isHeart(r, c);
+            return isSpade(r, c);
+        }
+
+        // --- 피 효과 마스킹 업데이트 ---
+        function updateBloodMask() {
+            const board = document.getElementById('board');
+            const wrap = document.getElementById('blood-wrap');
+            
+            // 현재 활성화된 셀들의 위치를 기반으로 마스크 생성 (복잡한 SVG 대신 clip-path 사용)
+            // 간단하게 하기 위해 board의 영역 중 inactive가 아닌 곳만 보이도록 처리
+            let maskStr = "linear-gradient(black, black)"; // 기본
+            // 실제 구현에서는 보드 컨테이너 자체에 mask-image를 주어 투명한 부분 제외
+            wrap.style.webkitMaskImage = "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='510' height='510'>" + 
+                getShapePathSVG() + "</svg>\")";
+            wrap.style.webkitMaskRepeat = "no-repeat";
+            wrap.style.webkitMaskPosition = "center";
+        }
+
+        function getShapePathSVG() {
+            let svgContent = "";
+            const cellSize = 30;
+            for(let r=0; r<ROWS; r++) {
+                for(let c=0; c<COLS; c++) {
+                    if(checkActive(r,c)) {
+                        svgContent += `<rect x='${c*cellSize + 10}' y='${r*cellSize + 10}' width='${cellSize}' height='${cellSize}' fill='black'/>`;
+                    }
+                }
+            }
+            return svgContent;
+        }
+
+        function initStage() {
+            const config = stageConfig[stage];
+            document.getElementById('stage-title').innerText = `${config.name} STAGE`;
+            document.getElementById('reset-btn').innerText = config.icon;
+            document.body.className = config.bg;
+            
+            const board = document.getElementById('board');
+            board.innerHTML = '';
+            board.style.gridTemplateColumns = `repeat(${COLS}, 30px)`;
+            
+            grid = []; mines.clear(); revealed = 0; activeCount = 0;
+            gameOver = false; firstClick = true;
+            stopTimers();
+            
+            document.getElementById('penalty-fill').style.width = '100%';
+            document.getElementById('main-ui').classList.remove('card-view');
+            document.getElementById('board-container').classList.remove('ace-transition', 'game-lost');
+            document.getElementById('modal').classList.add('hidden');
+            
+            for(let r=0; r<ROWS; r++) {
+                grid[r] = [];
+                for(let c=0; c<COLS; c++) {
+                    const active = checkActive(r, c);
+                    const cell = document.createElement('div');
+                    cell.className = active ? 'cell unrevealed' : 'cell inactive';
+                    if(active) {
+                        activeCount++;
+                        cell.onmousedown = (e) => {
+                            if(gameOver) return;
+                            if(e.button === 0) handleClick(r, c);
+                            if(e.button === 2) handleFlag(r, c);
+                        };
+                    }
+                    board.appendChild(cell);
+                    grid[r][c] = { mine: false, rev: false, flag: false, n: 0, active, el: cell };
+                }
+            }
+            updateUI();
+            updateBloodMask();
+        }
+
+        function handleClick(r, c) {
+            if(grid[r][c].rev || grid[r][c].flag) return;
+            if(firstClick) {
+                firstClick = false;
+                placeMines(r, c);
+                startTimers();
+            }
+            resetPenalty();
+            if(grid[r][c].mine) { triggerFail(); return; }
+            playSfx(400 + (revealed * 10));
+            reveal(r, c);
+            checkWin();
+        }
+
+        function placeMines(exR, exC) {
+            const spots = [];
+            for(let r=0; r<ROWS; r++) for(let c=0; c<COLS; c++) {
+                if(grid[r][c].active && (Math.abs(r-exR)>1 || Math.abs(c-exC)>1)) spots.push({r, c});
+            }
+            spots.sort(()=>Math.random()-0.5);
+            const count = Math.floor(activeCount * 0.15);
+            for(let i=0; i<count; i++) {
+                grid[spots[i].r][spots[i].c].mine = true;
+                mines.add(`${spots[i].r},${spots[i].c}`);
+            }
+            for(let r=0; r<ROWS; r++) for(let c=0; c<COLS; c++) {
+                if(grid[r][c].active && !grid[r][c].mine) grid[r][c].n = countMines(r, c);
+            }
+        }
+
+        function countMines(r, c) {
+            let n = 0;
+            for(let dr=-1; dr<=1; dr++) for(let dc=-1; dc<=1; dc++) {
+                const nr=r+dr, nc=c+dc;
+                if(nr>=0 && nr<ROWS && nc>=0 && nc<COLS && grid[nr][nc].active && grid[nr][nc].mine) n++;
+            }
+            return n;
+        }
+
+        function reveal(r, c) {
+            if(r<0 || r>=ROWS || c<0 || c>=COLS || !grid[r][c].active || grid[r][c].rev || grid[r][c].flag) return;
+            grid[r][c].rev = true;
+            grid[r][c].el.className = `cell revealed count-${grid[r][c].n}`;
+            grid[r][c].el.innerText = grid[r][c].n || '';
+            revealed++;
+            if(grid[r][c].n === 0) {
+                for(let dr=-1; dr<=1; dr++) for(let dc=-1; dc<=1; dc++) reveal(r+dr, c+dc);
+            }
+        }
+
+        function handleFlag(r, c) {
+            grid[r][c].flag = !grid[r][c].flag;
+            grid[r][c].el.innerText = grid[r][c].flag ? '🚩' : '';
+            updateUI();
+        }
+
+        function checkWin() {
+            const remaining = activeCount - mines.size - revealed;
+            if(remaining === 1) triggerWin();
+        }
+
+        function triggerWin() {
+            gameOver = true;
+            stopTimers();
+            const config = stageConfig[stage];
+            const container = document.getElementById('board-container');
+            const symbol = document.getElementById('card-symbol');
+            const corner = document.getElementById('card-corner');
+            symbol.innerText = config.symbol;
+            symbol.className = config.color;
+            corner.innerText = `A${config.symbol}`;
+            corner.className = config.color;
+            container.classList.add('ace-transition');
+            setTimeout(() => {
+                container.classList.add('card-view');
+                playSfx(800, 'triangle', 0.5);
+                setTimeout(() => showModal(true), 1500);
+            }, 600);
+        }
+
+        function triggerFail() {
+            gameOver = true;
+            stopTimers();
+            document.getElementById('board-container').classList.add('game-lost');
+            playSfx(80, 'sawtooth', 0.8);
+            
+            mines.forEach(m => {
+                const [r, c] = m.split(',').map(Number);
+                grid[r][c].el.innerText = '💣';
+                grid[r][c].el.classList.add('bg-red-200');
+            });
+            setTimeout(() => showModal(false), 2500);
+        }
+
+        function showModal(win) {
+            const m = document.getElementById('modal');
+            const title = document.getElementById('modal-title');
+            const msg = document.getElementById('modal-msg');
+            const btn = document.getElementById('modal-btn');
+            m.classList.remove('hidden');
+            if(win) {
+                title.innerText = "STAGE CLEAR";
+                title.className = "text-4xl font-black mb-2 text-blue-600";
+                msg.innerText = `${stageConfig[stage].name} 에이스 카드를 획득했습니다!`;
+                btn.innerText = stage < 4 ? "다음 모양으로" : "최종 승리! 다시하기";
+            } else {
+                title.innerText = "FAILED";
+                title.className = "text-4xl font-black mb-2 text-red-600";
+                msg.innerText = "심장이 찔렸습니다... 모양 안쪽에서 피가 솟구칩니다.";
+                btn.innerText = "처음부터 다시";
+            }
+        }
+
+        function nextAction() {
+            if(!gameOver) return;
+            const isWin = !document.getElementById('board-container').classList.contains('game-lost');
+            if(isWin && stage < 4) stage++;
+            else stage = 1;
+            
+            for(let i=1; i<=4; i++) {
+                document.getElementById(`step-${i}`).className = i <= stage ? 'w-3 h-3 rounded-full bg-blue-500' : 'w-3 h-3 rounded-full bg-slate-200';
+            }
+            initStage();
+        }
+
+        function startTimers() {
+            timerInt = setInterval(() => {
+                timer++;
+                document.getElementById('timer-display').innerText = String(timer).padStart(3, '0');
+            }, 1000);
+            penaltyTime = 5000;
+            penaltyInt = setInterval(() => {
+                if(gameOver) return;
+                penaltyTime -= 100;
+                document.getElementById('penalty-fill').style.width = (penaltyTime / 5000 * 100) + '%';
+                if(penaltyTime <= 0) { applyPenalty(); penaltyTime = 5000; }
+            }, 100);
+        }
+
+        function resetPenalty() { penaltyTime = 5000; }
+        function stopTimers() { clearInterval(timerInt); clearInterval(penaltyInt); timer = 0; }
+
+        function applyPenalty() {
+            const candidates = [];
+            for(let r=0; r<ROWS; r++) for(let c=0; c<COLS; c++) {
+                if(grid[r][c].rev && grid[r][c].n > 0 && grid[r][c].n <= 3 && !grid[r][c].mine) candidates.push({r,c});
+            }
+            if(candidates.length) {
+                const target = candidates[Math.floor(Math.random()*candidates.length)];
+                grid[target.r][target.c].mine = true;
+                grid[target.r][target.c].rev = false;
+                grid[target.r][target.c].el.className = 'cell unrevealed';
+                grid[target.r][target.c].el.innerText = '';
+                mines.add(`${target.r},${target.c}`);
+                playSfx(150, 'square', 0.2);
+                for(let r=0; r<ROWS; r++) for(let c=0; c<COLS; c++) {
+                    if(grid[r][c].active && !grid[r][c].mine) {
+                        grid[r][c].n = countMines(r, c);
+                        if(grid[r][c].rev) grid[r][c].el.innerText = grid[r][c].n || '';
+                    }
+                }
+            }
+        }
+
+        function updateUI() {
+            let f = 0;
+            grid.forEach(row => row.forEach(c => { if(c.flag) f++; }));
+            document.getElementById('mine-count').innerText = String(Math.max(0, Math.floor(activeCount * 0.15) - f)).padStart(3, '0');
+        }
+
+        document.oncontextmenu = (e) => e.preventDefault();
+        document.getElementById('reset-btn').onclick = () => { stage = 1; initStage(); };
+        initStage();
+    </script>
+</body>
+</html>
